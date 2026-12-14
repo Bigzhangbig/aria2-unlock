@@ -70,7 +70,8 @@ def transfer(binary, directory):
         help_text = run(binary, "--no-conf", f"--help={option}")
         assert f"Default: {default}" in help_text, option
 
-    for invalid in ("-x0", "-k512", "--piece-length=512"):
+    # These two counts are consumed via Option::getAsInt (signed 32-bit).
+    for invalid in ("-x0", "-k512", "--piece-length=512", "-x2147483648", "-s2147483648"):
         run(binary, "--no-conf", invalid, "--version", wanted=28)
     print("PASS RPC off by default, bounded retries, invalid split values rejected")
 
@@ -79,18 +80,29 @@ def transfer(binary, directory):
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            run(binary, "--no-conf", "--all-proxy=", "--check-integrity=true",
+            url = f"http://127.0.0.1:{server.server_port}/fixture"
+            base = [binary, "--no-conf", "--no-netrc=true", "--no-proxy=127.0.0.1",
+                    "--all-proxy=", "--max-tries=1", "--summary-interval=0", f"--dir={directory}"]
+            run(*base, "--check-integrity=true",
                 "--max-connection-per-server=32", "--split=4", "--min-split-size=1K",
-                "--piece-length=1K", "--max-tries=1", "--summary-interval=0",
-                f"--checksum=sha-256={DIGEST}", f"--dir={directory}", "--out=out.bin",
-                f"http://127.0.0.1:{server.server_port}/fixture")
+                "--piece-length=1K", f"--checksum=sha-256={DIGEST}", "--out=out.bin", url)
+            data = (directory / "out.bin").read_bytes()
+            assert len(data) == len(PAYLOAD) and hashlib.sha256(data).hexdigest() == DIGEST
+            assert any(start > 0 for start, _ in server.ranges), "no nonzero HTTP 206 range"
+            print(f"PASS HTTP 206 ranges={len(server.ranges)} bytes={len(data)} sha256={DIGEST}")
+
+            offset = 512 * 1024
+            part = directory / "resume.bin"
+            part.write_bytes(PAYLOAD[:offset])
+            server.ranges.clear()
+            run(*base, "--continue=true", "--split=1", "--piece-length=64K",
+                "--auto-file-renaming=false", "--out=resume.bin", url)
+            assert server.ranges and server.ranges[0][0] == offset, "restarted instead of resuming"
+            assert hashlib.sha256(part.read_bytes()).hexdigest() == DIGEST
+            print(f"PASS resumed at offset={offset} sha256={DIGEST}")
         finally:
             server.shutdown()
             thread.join()
-        data = (directory / "out.bin").read_bytes()
-        assert len(data) == len(PAYLOAD) and hashlib.sha256(data).hexdigest() == DIGEST
-        assert any(start > 0 for start, _ in server.ranges), "no nonzero HTTP 206 range"
-        print(f"PASS HTTP 206 ranges={len(server.ranges)} bytes={len(data)} sha256={DIGEST}")
 
 
 def query(token):
@@ -141,11 +153,60 @@ def service():
     print("PASS RPC auth, no wildcard CORS, secret not in argv, invalid inputs rejected")
 
 
+def compose_service(image):
+    """Exercise the final (Python-free) image on a disposable CI runner."""
+    assert os.getuid() != 0, "run as a regular user"
+    assert re.fullmatch(r"aria2-unlock-smoke:[a-zA-Z0-9_.-]+", image)
+    with tempfile.TemporaryDirectory() as root:
+        root = Path(root)
+        (root / "downloads").mkdir()
+        (root / "compose.yaml").write_bytes(Path("compose.yaml").read_bytes())
+        override = {"services": {"aria2": {"image": image, "restart": "no"}}}
+        (root / "test.json").write_text(json.dumps(override))
+        token = secrets.token_hex(32)
+        secret = root / ".aria2-rpc-secret"
+        secret.write_text(token + "\n")
+        secret.chmod(0o600)
+        env = {**os.environ, "ARIA2_UID": str(os.getuid()), "ARIA2_GID": str(os.getgid())}
+
+        def compose(*args):
+            return subprocess.check_output([*command, *args], cwd=root, env=env,
+                                           text=True, timeout=50)
+
+        command = ["docker", "compose", "-p", "aria2-smoke-" + secrets.token_hex(6),
+                   "-f", "compose.yaml", "-f", "test.json", "--profile", "rpc"]
+        config = json.loads(compose("config", "--format", "json"))["services"]["aria2"]
+        port, = config["ports"]
+        assert port["host_ip"] == "127.0.0.1" and int(port["published"]) == 6800
+        assert config["read_only"] and "ALL" in config["cap_drop"]
+        assert config["user"] == f"{os.getuid()}:{os.getgid()}"
+        try:
+            compose("up", "-d", "--no-build", "--pull", "never")
+            assert compose("port", "aria2", "6800").strip() == "127.0.0.1:6800"
+            compose("exec", "-T", "aria2", "sh", "-ec", "test -w /downloads; test ! -w /usr")
+            for _ in range(50):
+                try:
+                    assert "version" in query(token)["result"]
+                    break
+                except (ConnectionError, http.client.RemoteDisconnected):
+                    time.sleep(0.1)
+            else:
+                raise AssertionError("Compose RPC did not start")
+            assert "error" in query(None)
+            print("PASS Compose: final image, localhost-only RPC, authentication, writable volume")
+        finally:
+            compose("down", "--timeout", "15")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--container", action="store_true")
     parser.add_argument("--binary", default="./src/aria2c")
+    parser.add_argument("--compose-image")
     args = parser.parse_args()
+    if args.compose_image:
+        compose_service(args.compose_image)
+        return
     with tempfile.TemporaryDirectory(dir="/downloads" if args.container else None) as tmp:
         transfer(ENTRY if args.container else args.binary, Path(tmp))
     if args.container:

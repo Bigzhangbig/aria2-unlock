@@ -19,7 +19,11 @@ permissions:
 
 jobs:
   offline-download:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
@@ -29,5 +33,5 @@ jobs:
         run: |
           docker compose --profile rpc config --quiet
           bash test/cleanup-safety.sh
-      - name: Build and run on isolated loopback
-        run: sh test/docker-smoke.sh
+      - name: Verify isolated transfer and localhost-only Compose RPC
+        run: sh test/docker-smoke.sh --compose-localhost

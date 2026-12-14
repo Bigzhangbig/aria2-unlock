@@ -6,7 +6,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libtool make pkg-config zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
-COPY . .
+COPY AUTHORS COPYING ChangeLog LICENSE.OpenSSL Makefile.am NEWS README README.rst configure.ac ./
+COPY deps/ deps/
+COPY doc/ doc/
+COPY lib/ lib/
+COPY m4/ m4/
+COPY po/ po/
+COPY src/ src/
+COPY test/Makefile.am test/
 ARG BUILD_JOBS=2
 RUN autoreconf -fi \
     && ./configure --disable-nls --without-gnutls --with-openssl \

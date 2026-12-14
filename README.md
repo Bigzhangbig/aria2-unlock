@@ -6,6 +6,16 @@
 此次增量为上游 CI 依赖更新，程序版本号仍为 1.37.0。镜像从当前检出的源码编译，
 构建时不下载其他 aria2 分支或预编译程序。
 
+## 获取源码
+
+三条命令将本分支放入新目录，不覆盖旧安装：
+
+```sh
+git clone --single-branch --no-tags -b review/docker-upstream-20261214 https://github.com/Bigzhangbig/aria2-unlock.git aria2-unlock-docker
+cd aria2-unlock-docker
+docker compose version
+```
+
 ## Docker：下载一个文件
 
 在仓库根目录执行，下例的 URL 换成你有权下载的文件地址：
@@ -42,12 +52,15 @@ docker compose --profile rpc ps
 容器以只读根文件系统运行，密钥经只读文件挂载，并在临时文件系统内写入私有配置，
 不进入镜像、命令行或环境变量。密钥缺失、格式错误、目录不可写时服务拒绝启动。
 每次重新创建容器前，请重新导出 UID 和 GID，或将两者写入本地 `.env`。
+迁移旧下载目录时，确认这个 UID 能写目录、能读密钥文件；不要靠放开所有人写权限解决。
+本地 6800 端口若已被旧服务占用，请修改 Compose 左侧宿主机端口（保留 `127.0.0.1`），
+并同步更新客户端地址。
 该示例仅持久化下载目录，不保存 RPC 队列或访问凭据。
 
 ## 与标准版及旧分支的区别
 
 - `-x` 是每个下载对单台服务器的连接上限，默认 1，允许大于 16；
-  `-s` 控制分段数。实际并发还取决于文件大小和服务器的 Range 支持。
+  `-s` 控制分段数（默认 32）。两者须为正的 32 位有符号整数，实际并发还取决于文件大小和服务器的 Range 支持。
 - `--min-split-size` 下限及默认值为 1 KiB，`--piece-length` 下限为 1 KiB、
   默认 1 MiB。更小的分段不一定更快，请遵守服务方限额。
 - 默认关闭文件预分配，缓存 64 MiB；连接超时 10 秒、重试等待 10 秒。
@@ -65,6 +78,8 @@ bash test/cleanup-safety.sh
 ```
 
 镜像构建需要联网安装 Debian 软件包。运行测试使用 `--network none`，只访问
-容器内回环 HTTP 服务，验证非零偏移的 206 分段、SHA-256、非 root 身份和 RPC
-鉴权。测试阶段的 Python 不进入最终镜像。其他平台的构建方法见
+容器内回环 HTTP 服务，验证非零偏移的 206 分段、断点续传、SHA-256、非 root 身份和 RPC
+鉴权。CI 在原生 Linux amd64 与 arm64 上分别构建，并使用 `--compose-localhost` 在
+临时环境额外验证最终镜像的本机 6800 端口、鉴权和挂载权限。测试阶段的 Python 不进入
+最终镜像。其他平台的构建方法见
 [上游说明](README.rst) 和 [多平台工作流](.github/workflows/release.yml)。

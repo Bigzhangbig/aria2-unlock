@@ -2,7 +2,6 @@ services:
   aria2:
     profiles: [rpc]
     build: .
-    image: aria2-unlock:local
     command: ["rpc"]
     user: "${ARIA2_UID:-10001}:${ARIA2_GID:-10001}"
     ports:
