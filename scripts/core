@@ -165,6 +165,41 @@ OUTPUT_LOG() {
     [[ "${LOG_PATH}" && -e "${LOG_PATH%/*}" ]] && echo -e "${LOG}" | sed "s,\x1B\[[0-9;]*m,,g" >>"${LOG_PATH}"
 }
 
+# Cleanup is opt-in and confined to real descendants of the configured root.
+# Reject malformed paths, parent traversal and links rather than normalizing
+# them into a different task. Never treat the download root as a task.
+SAFE_DOWNLOAD_PATH() {
+    local root="${ARIA2_DOWNLOAD_DIR:-}" path="${1:-}" part cursor
+    root="${root%/}"
+    [[ "$root" == /* && "$root" != / && "$path" == "$root/"* ]] || return 1
+    [[ "$path" != */ && "$path" != *//* && "$path" != *$'\n'* ]] || return 1
+    [[ "$path/" != */../* && "$path/" != */./* ]] || return 1
+    [[ -d "$root" && ! -L "$root" ]] || return 1
+    cursor="$path"
+    while [[ "$cursor" != "$root" ]]; do
+        [[ -n "$cursor" && ! -L "$cursor" ]] || return 1
+        part="${cursor%/*}"
+        [[ "$part" != "$cursor" ]] || return 1
+        cursor="$part"
+    done
+}
+
+SAFE_TASK_PATH() {
+    local directory="${DOWNLOAD_DIR:-}" task="${TASK_PATH:-}" file="${FILE_PATH:-}"
+    directory="${directory%/}"
+    [[ -n "$directory" && "${task%/*}" == "$directory" ]] || return 1
+    [[ "$file" == "$task" || "$file" == "$task/"* ]] || return 1
+    SAFE_DOWNLOAD_PATH "$task" && SAFE_DOWNLOAD_PATH "$file"
+}
+
+DELETE_PARTIAL_FILE() {
+    local file="${1:-}"
+    SAFE_DOWNLOAD_PATH "$file" && SAFE_DOWNLOAD_PATH "$file.aria2" || return 0
+    # Never remove a directory tree or delete the resume marker for one.
+    [[ -f "$file" && -f "$file.aria2" ]] || return 0
+    rm -f -- "$file" && rm -f -- "$file.aria2"
+}
+
 CHECK_DOT_ARIA2() {
     if [ -f "${FILE_PATH}.aria2" ]; then
         DOT_ARIA2_FILE="${FILE_PATH}.aria2"
@@ -180,56 +215,34 @@ CHECK_DOT_ARIA2() {
 DELETE_DOT_ARIA2() {
     if [[ "${DELETE_DOT_ARIA2}" = "true" ]] && CHECK_DOT_ARIA2; then
         echo -e "$(DATE_TIME) ${INFO} Deleting .aria2 file ..."
-        rm -vf "${DOT_ARIA2_FILE}"
-    fi
-}
-
-DELETE_TORRENT_FILES() {
-    sleep $(($SAVE_SESSION_INTERVAL + 1))
-    TORRENT_FILES=$(ls "${DOWNLOAD_DIR}" | grep '.*.torrent')
-    if [[ -f "${ARIA2_SESSION}" && -n "${TORRENT_FILES}" ]]; then
-        for TORRENT_FILE in "${TORRENT_FILES}"; do
-            if [[ -n "${TORRENT_FILE}" && -z $(cat "${ARIA2_SESSION}" | grep -i "${TORRENT_FILE%.*}") ]]; then
-                echo -e "$(DATE_TIME) ${INFO} Deleting .torrent file (enhanced) ..."
-                rm -vf ${DOWNLOAD_DIR}/${TORRENT_FILE}
-            fi
-        done
-    else
-        [[ ! -f "${ARIA2_SESSION}" ]] &&
-            echo -e "$(DATE_TIME) ${ERROR} '${ARIA2_SESSION}' does not exist." ||
-            echo -e "$(DATE_TIME) ${WARRING} .torrent file does not exist."
+        SAFE_DOWNLOAD_PATH "$DOT_ARIA2_FILE" || return 0
+        rm -f -- "$DOT_ARIA2_FILE"
     fi
 }
 
 DELETE_DOT_TORRENT() {
-    if GET_INFO_HASH; then
-        if [[ "${DELETE_DOT_TORRENT}" = "true" || "${DELETE_DOT_TORRENT}" = "normal" ]] && [[ -f "${TORRENT_FILE}" ]]; then
-            echo -e "$(DATE_TIME) ${INFO} Deleting .torrent file ..."
-            rm -vf ${TORRENT_FILE}
-        elif [[ "${DELETE_DOT_TORRENT}" = "true" || "${DELETE_DOT_TORRENT}" = "enhanced" ]]; then
-            DELETE_TORRENT_FILES
-        elif [[ "${DELETE_DOT_TORRENT}" = "normal" ]]; then
-            echo -e "$(DATE_TIME) ${WARRING} .torrent file may exist but cannot be found. Recommended to enable enhanced mode."
-        else
-            echo -e "$(DATE_TIME) ${INFO} Delete .torrent file function is disabled."
-        fi
-    else
-        echo -e "$(DATE_TIME) ${INFO} General download task, skipped delete .torrent file."
+    # No session-wide sweep, even with older "enhanced" configurations.
+    [[ "$DELETE_DOT_TORRENT" == true || "$DELETE_DOT_TORRENT" == normal ]] || return 0
+    SAFE_TASK_PATH || return 0
+    GET_INFO_HASH || return 0
+    [[ "$INFO_HASH" =~ ^[[:xdigit:]]{40}$ || "$INFO_HASH" =~ ^[[:xdigit:]]{64}$ ]] || return 0
+    SAFE_DOWNLOAD_PATH "$TORRENT_FILE" || return 0
+    if [[ -f "$TORRENT_FILE" ]]; then
+        rm -f -- "$TORRENT_FILE"
     fi
 }
 
 DELETE_EMPTY_DIR() {
-    if [[ "${DELETE_EMPTY_DIR}" = "true" ]]; then
-        echo -e "$(DATE_TIME) ${INFO} Deleting empty directory ..."
-        if [[ "${DOWNLOAD_DIR}" =~ "${ARIA2_DOWNLOAD_DIR}" ]]; then
-            find "${ARIA2_DOWNLOAD_DIR}" ! -path "${ARIA2_DOWNLOAD_DIR}" -depth -type d -empty -exec rm -vrf {} \;
-        else
-            find "${DOWNLOAD_DIR}" -depth -type d -empty -exec rm -vrf {} \;
-        fi
+    [[ "${DELETE_EMPTY_DIR:-false}" == true ]] || return 0
+    SAFE_TASK_PATH || return 0
+    # rmdir cannot delete a concurrently added file or a sibling directory.
+    if [[ -d "$TASK_PATH" ]]; then
+        rmdir -- "$TASK_PATH" 2>/dev/null || :
     fi
 }
 
 DELETE_EXCLUDE_FILE() {
+    SAFE_TASK_PATH || return 0
     if [[ ${FILE_NUM} -gt 1 ]] && [[ -n ${MIN_SIZE} || -n ${INCLUDE_FILE} || -n ${EXCLUDE_FILE} || -n ${EXCLUDE_FILE_REGEX} || -n ${INCLUDE_FILE_REGEX} ]]; then
         echo -e "${INFO} Deleting excluded files ..."
         [[ -n ${MIN_SIZE} ]] && find "${TASK_PATH}" -type f -size -${MIN_SIZE} -print0 | xargs -0 rm -vf
@@ -241,6 +254,7 @@ DELETE_EXCLUDE_FILE() {
 }
 
 CLEAN_UP() {
+    SAFE_TASK_PATH || return 0
     DELETE_DOT_ARIA2
     DELETE_DOT_TORRENT
     DELETE_EXCLUDE_FILE

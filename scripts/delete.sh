@@ -32,7 +32,8 @@ DELETE_ON_STOP() {
     if [[ "${TASK_STATUS}" = "error" && "${DELETE_ON_ERROR}" = "true" ]] || [[ "${TASK_STATUS}" = "removed" && "${DELETE_ON_REMOVED}" = "true" ]]; then
         if [[ -f "${TASK_PATH}.aria2" ]]; then
             echo -e "$(DATE_TIME) ${INFO} Download task ${TASK_STATUS}, deleting files..."
-            rm -vrf "${TASK_PATH}.aria2" "${TASK_PATH}"
+            SAFE_TASK_PATH || return 0
+            DELETE_PARTIAL_FILE "$TASK_PATH"
         else
             [[ -e "${TASK_PATH}" ]] &&
                 echo -e "$(DATE_TIME) ${WARRING} Skip delete. Download completed files: ${TASK_PATH}" ||
@@ -46,7 +47,7 @@ DELETE_ON_STOP() {
 DELETE_ON_UNKNOWN() {
     if [[ -f "${FILE_PATH}.aria2" ]]; then
         echo -e "$(DATE_TIME) ${INFO} Download task force removed, deleting files..."
-        rm -vrf "${FILE_PATH}.aria2" "${FILE_PATH}"
+        DELETE_PARTIAL_FILE "$FILE_PATH"
     else
         [[ -e "${FILE_PATH}" ]] &&
             echo -e "$(DATE_TIME) ${WARRING} Skip delete. Download completed files: ${FILE_PATH}" ||
