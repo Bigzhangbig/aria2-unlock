@@ -62,5 +62,13 @@ jobs:
           fi
           autoreconf -i
           ./configure "$@"
-          make -j4 check
+          make -j4 check || {
+            result=$?
+            if test -f test/test-suite.log; then
+              grep -E -B 1 -A 6 'Test name:|^Run:|runtime error:|AddressSanitizer|UndefinedBehaviorSanitizer' \
+                test/test-suite.log | tail -n 100 || tail -n 20 test/test-suite.log
+            fi
+            exit "$result"
+          }
+          grep -E '^OK [(][0-9]+[)]' test/aria2c.log
           python3 test/transfer-smoke.py
