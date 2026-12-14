@@ -62,8 +62,8 @@
     "                              --min-split-size option.")
 #define TEXT_RETRY_WAIT                                                 \
   _(" --retry-wait=SEC             Set the seconds to wait between retries. \n" \
-    "                              With SEC > 0, aria2 will retry download when the\n" \
-    "                              HTTP server returns 503 response.")
+    "                              A positive wait enables retries on HTTP 408,\n" \
+    "                              429, 502, 503, 507, 520 and 521.")
 #define TEXT_RETRY_ON_400                                                 \
   _(" --retry-on-400[=true|false]  Configure whether retry or not when\n" \
     "                              HTTP server returns 400 Bad Request.\n" \
