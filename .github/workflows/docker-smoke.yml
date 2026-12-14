@@ -1,0 +1,33 @@
+name: Docker smoke
+on:
+  push:
+    branches: [master, review/docker-upstream-20261214]
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - compose.yaml
+      - docker/**
+      - src/**
+      - deps/**
+      - configure.ac
+      - test/*smoke*
+      - .github/workflows/docker-smoke.yml
+
+permissions:
+  contents: read
+
+jobs:
+  offline-download:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check Compose and the optional cleanup hooks
+        run: |
+          docker compose --profile rpc config --quiet
+          bash test/cleanup-safety.sh
+      - name: Build and run on isolated loopback
+        run: sh test/docker-smoke.sh

@@ -1,0 +1,25 @@
+services:
+  aria2:
+    profiles: [rpc]
+    build: .
+    image: aria2-unlock:local
+    command: ["rpc"]
+    user: "${ARIA2_UID:-10001}:${ARIA2_GID:-10001}"
+    ports:
+      - "127.0.0.1:6800:6800"
+    volumes:
+      - ./downloads:/downloads
+    secrets:
+      - aria2_rpc
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+secrets:
+  aria2_rpc:
+    file: ./.aria2-rpc-secret
