@@ -3,16 +3,6 @@ on:
   push:
     branches: [master, review/docker-upstream-20261214]
   pull_request:
-    paths:
-      - Dockerfile
-      - .dockerignore
-      - compose.yaml
-      - docker/**
-      - src/**
-      - deps/**
-      - configure.ac
-      - test/*smoke*
-      - .github/workflows/docker-smoke.yml
 
 permissions:
   contents: read
