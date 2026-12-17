@@ -276,7 +276,7 @@ std::vector<OptionHandler*> OptionHandlerFactory::createOptionHandlers()
 #endif // HAVE_MMAP || __MINGW32__
   {
     OptionHandler* op(new BooleanOptionHandler(
-        PREF_ENABLE_RPC, TEXT_ENABLE_RPC, A2_V_TRUE, OptionHandler::OPT_ARG));
+        PREF_ENABLE_RPC, TEXT_ENABLE_RPC, A2_V_FALSE, OptionHandler::OPT_ARG));
     op->addTag(TAG_RPC);
     handlers.push_back(op);
   }
@@ -438,7 +438,7 @@ std::vector<OptionHandler*> OptionHandlerFactory::createOptionHandlers()
   {
     OptionHandler* op(new NumberOptionHandler(PREF_MAX_CONNECTION_PER_SERVER,
                                               TEXT_MAX_CONNECTION_PER_SERVER,
-                                              "1", 1, -1, 'x'));
+                                              "1", 1, INT32_MAX, 'x'));
     op->addTag(TAG_BASIC);
     op->addTag(TAG_FTP);
     op->addTag(TAG_HTTP);
@@ -738,7 +738,7 @@ std::vector<OptionHandler*> OptionHandlerFactory::createOptionHandlers()
   }
   {
     OptionHandler* op(new BooleanOptionHandler(
-        PREF_RPC_ALLOW_ORIGIN_ALL, TEXT_RPC_ALLOW_ORIGIN_ALL, A2_V_TRUE,
+        PREF_RPC_ALLOW_ORIGIN_ALL, TEXT_RPC_ALLOW_ORIGIN_ALL, A2_V_FALSE,
         OptionHandler::OPT_ARG));
     op->addTag(TAG_RPC);
     handlers.push_back(op);
@@ -759,7 +759,7 @@ std::vector<OptionHandler*> OptionHandlerFactory::createOptionHandlers()
   }
   {
     OptionHandler* op(new BooleanOptionHandler(PREF_RPC_LISTEN_ALL,
-                                               TEXT_RPC_LISTEN_ALL, A2_V_TRUE,
+                                               TEXT_RPC_LISTEN_ALL, A2_V_FALSE,
                                                OptionHandler::OPT_ARG));
     op->addTag(TAG_RPC);
     handlers.push_back(op);
@@ -871,7 +871,7 @@ std::vector<OptionHandler*> OptionHandlerFactory::createOptionHandlers()
   }
   {
     OptionHandler* op(new NumberOptionHandler(PREF_MAX_TRIES, TEXT_MAX_TRIES,
-                                              "0", 0, -1, 'm'));
+                                              "5", 0, -1, 'm'));
     op->addTag(TAG_FTP);
     op->addTag(TAG_HTTP);
     op->setInitialOption(true);
@@ -1009,8 +1009,8 @@ std::vector<OptionHandler*> OptionHandlerFactory::createOptionHandlers()
     handlers.push_back(op);
   }
   {
-    OptionHandler* op(
-        new NumberOptionHandler(PREF_SPLIT, TEXT_SPLIT, "32", 1, -1, 's'));
+    OptionHandler* op(new NumberOptionHandler(
+        PREF_SPLIT, TEXT_SPLIT, "32", 1, INT32_MAX, 's'));
     op->addTag(TAG_BASIC);
     op->addTag(TAG_FTP);
     op->addTag(TAG_HTTP);

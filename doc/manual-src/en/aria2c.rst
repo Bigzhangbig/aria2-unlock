@@ -162,7 +162,7 @@ HTTP/FTP/SFTP Options
   Set the connect timeout in seconds to establish connection to
   HTTP/FTP/proxy server. After the connection is established, this
   option makes no effect and :option:`--timeout <-t>` option is used instead.
-  Default: ``60``
+  Default: ``10``
 
 .. option:: --dry-run [true|false]
 
@@ -183,6 +183,8 @@ HTTP/FTP/SFTP Options
 .. option:: -x, --max-connection-per-server=<NUM>
 
   The maximum number of connections to one server for each download.
+  This fork accepts values above 16. The actual connection count also
+  depends on :option:`--split <-s>` and the origin's range support.
   Default: ``1``
 
 .. option:: --max-file-not-found=<NUM>
@@ -210,7 +212,7 @@ HTTP/FTP/SFTP Options
   using 2 sources(if :option:`--split <-s>` >= 2, of course).  If SIZE is 15M,
   since 2*15M > 20MiB, aria2 does not split file and download it using
   1 source.  You can append ``K`` or ``M`` (1K = 1024, 1M = 1024K).
-  Possible Values: ``1M`` -``1024M`` Default: ``20M``
+  Possible Values: ``1K`` - ``1024M``. Default: ``1K``
 
 
 .. option:: --netrc-path=<FILE>
@@ -289,9 +291,9 @@ HTTP/FTP/SFTP Options
 
 .. option:: --retry-wait=<SEC>
 
-  Set the seconds to wait between retries. When ``SEC > 0``, aria2 will
-  retry downloads when the HTTP server returns a 503 response. Default:
-  ``0``
+  Set the seconds to wait between retries. A positive value enables retries
+  on HTTP 408, 429, 502, 503, 507, 520 and 521. The number of attempts is
+  limited by :option:`--max-tries <-m>`. Default: ``10``
 
 .. option:: --server-stat-of=<FILE>
 
@@ -323,7 +325,7 @@ HTTP/FTP/SFTP Options
   connections to the same host is restricted by the
   :option:`--max-connection-per-server <-x>` option.
   See also the :option:`--min-split-size <-k>` option.
-  Default: ``5``
+  Default: ``32``
 
   .. note::
 
@@ -362,7 +364,7 @@ HTTP/FTP/SFTP Options
 .. option:: -t, --timeout=<SEC>
 
   Set timeout in seconds.
-  Default: ``60``
+  Default: ``10``
 
 .. option:: --uri-selector=<SELECTOR>
 
@@ -742,7 +744,7 @@ BitTorrent Specific Options
 
   Specify the maximum number of peers per torrent.  ``0`` means
   unlimited.  See also :option:`--bt-request-peer-speed-limit` option.
-  Default: ``55``
+  Default: ``128``
 
 .. option:: --bt-metadata-only [true|false]
 
@@ -837,7 +839,7 @@ BitTorrent Specific Options
 
 .. option:: --bt-tracker-timeout=<SEC>
 
-  Set timeout in seconds. Default: ``60``
+  Set timeout in seconds. Default: ``10``
 
 .. option:: --dht-entry-point=<HOST>:<PORT>
 
@@ -1225,7 +1227,7 @@ Advanced Options
   If ``0`` is given, a control file is not saved during download. aria2 saves a
   control file when it stops regardless of the value.
   The possible values are between ``0`` to ``600``.
-  Default: ``60``
+  Default: ``20``
 
 .. option:: --conditional-get [true|false]
 
@@ -1293,7 +1295,7 @@ Advanced Options
   unit and it is reordered by the offset of the file.  If hash
   checking is involved and the data are cached in memory, we don't
   need to read them from the disk.  SIZE can include ``K`` or ``M``
-  (1K = 1024, 1M = 1024K). Default: ``16M``
+  (1K = 1024, 1M = 1024K). Default: ``64M``
 
 .. option:: --download-result=<OPT>
 
@@ -1372,7 +1374,7 @@ Advanced Options
   length.
 
   Possible Values: ``none``, ``prealloc``, ``trunc``, ``falloc``
-  Default: ``prealloc``
+  Default: ``none``
 
   .. Warning::
 
@@ -1563,7 +1565,7 @@ Advanced Options
   aria2 splits a file. All splits occur at multiple of this
   length. This option will be ignored in BitTorrent downloads.  It
   will be also ignored if Metalink file contains piece hashes.
-  Default: ``1M``
+  Possible Values: ``1K`` - ``1024M``. Default: ``1M``
 
   .. note::
 
@@ -1682,7 +1684,7 @@ Advanced Options
 
   Save error/unfinished downloads to a file specified by
   :option:`--save-session` option every SEC seconds. If ``0`` is
-  given, file will be saved only when aria2 exits. Default: ``0``
+  given, file will be saved only when aria2 exits. Default: ``1``
 
 
 .. option:: --socket-recv-buffer-size=<SIZE>

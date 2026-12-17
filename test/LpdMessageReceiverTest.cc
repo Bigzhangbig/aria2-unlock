@@ -31,12 +31,14 @@ CPPUNIT_TEST_SUITE_REGISTRATION(LpdMessageReceiverTest);
 void LpdMessageReceiverTest::testReceiveMessage()
 {
   LpdMessageReceiver rcv(LPD_MULTICAST_ADDR, LPD_MULTICAST_PORT);
-  CPPUNIT_ASSERT(rcv.init(""));
+  // Match the sender's interface without requiring an external network.
+  const char* loopback = "127.0.0.1";
+  CPPUNIT_ASSERT(rcv.init(loopback));
 
   std::shared_ptr<SocketCore> sendsock(new SocketCore(SOCK_DGRAM));
   sendsock->create(AF_INET);
   // Mingw32 build needs to set interface explicitly.
-  sendsock->setMulticastInterface("");
+  sendsock->setMulticastInterface(loopback);
   sendsock->setMulticastTtl(0);
 
   std::string infoHashString = "cd41c7fdddfd034a15a04d7ff881216e01c4ceaf";

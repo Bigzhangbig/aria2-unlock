@@ -44,3 +44,8 @@ compile
 main.log
 main.trs
 test-suite.log
+
+# Local container data and runtime secrets
+/.aria2-rpc-secret
+/.env
+/downloads/

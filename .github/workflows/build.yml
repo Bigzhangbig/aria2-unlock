@@ -2,107 +2,73 @@ name: build
 
 on: [push, pull_request]
 
+permissions:
+  contents: read
+
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-14]
-        crypto: [openssl, gnutls]
-        bittorrent: [with-bt, without-bt]
-        exclude:
-        - os: macos-14
-          crypto: gnutls
-        - crypto: openssl
-          bittorrent: without-bt
+        include:
+          - os: ubuntu-24.04
+            crypto: openssl
+            bittorrent: with-bt
+          - os: ubuntu-24.04
+            crypto: gnutls
+            bittorrent: with-bt
+          - os: ubuntu-24.04
+            crypto: gnutls
+            bittorrent: without-bt
+          - os: macos-15
+            crypto: appletls
+            bittorrent: with-bt
 
     runs-on: ${{ matrix.os }}
-
+    timeout-minutes: 40
     steps:
-    - uses: actions/checkout@v6
-    - name: Cache dependencies
-      uses: actions/cache@v4
-      with:
-        path: |
-          /var/cache/apt
-          ~/.brew
-          /usr/local/lib/pkgconfig
-        key: ${{ runner.os }}-build-${{ hashFiles('**/Makefile.am', 'configure.ac') }}
-        restore-keys: |
-          ${{ runner.os }}-build-
-    - name: Linux setup
-      if: runner.os == 'Linux'
-      run: |
-        # Add LLVM official repository for Ubuntu 22.04
-        wget -O - https://apt.llvm.org/llvm-snapshot.gpg.key | sudo apt-key add -
-        sudo add-apt-repository "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy-18 main"
-        sudo apt-get update
-        sudo apt-get install \
-          clang-18 \
-          lld-18 \
-          libc++-18-dev \
-          libc++abi-18-dev \
-          autoconf \
-          automake \
-          autotools-dev \
-          autopoint \
-          libtool \
-          pkg-config \
-          libssl-dev \
-          libgnutls28-dev \
-          libc-ares-dev \
-          zlib1g-dev \
-          libsqlite3-dev \
-          libssh2-1-dev \
-          libcppunit-dev
-    - name: MacOS setup
-      if: runner.os == 'macOS'
-      run: |
-        brew install llvm@18 cppunit gettext openssl libssh2 c-ares sqlite3 \
-          autoconf automake pkg-config libtool
-    - name: Setup LLVM (Linux)
-      if: runner.os == 'Linux'
-      run: |
-        echo 'CC=clang-18' >> $GITHUB_ENV
-        echo 'CXX=clang++-18' >> $GITHUB_ENV
-        echo 'LDFLAGS=-fuse-ld=lld-18' >> $GITHUB_ENV
-    - name: Setup LLVM (MacOS)
-      if: runner.os == 'macOS'
-      run: |
-        echo "CC=$(brew --prefix llvm@18)/bin/clang" >> $GITHUB_ENV
-        echo "CXX=$(brew --prefix llvm@18)/bin/clang++" >> $GITHUB_ENV
-        echo "LDFLAGS=-L$(brew --prefix llvm@18)/lib -Wl,-rpath,$(brew --prefix llvm@18)/lib" >> $GITHUB_ENV
-    - name: Libtool
-      run: |
-        autoreconf -i
-    - name: Setup compiler flags
-      run: |
-        asanflags="-fsanitize=address,undefined -fno-sanitize-recover=undefined"
-
-        CPPFLAGS="$asanflags -g3"
-        LDFLAGS="$asanflags"
-
-        echo 'CPPFLAGS='"$CPPFLAGS" >> $GITHUB_ENV
-        echo 'LDFLAGS='"$LDFLAGS" >> $GITHUB_ENV
-    - name: Disable BitTorrent
-      if: matrix.bittorrent == 'without-bt'
-      run: |
-        FEATURE_FLAGS="$FEATURE_FLAGS --disable-bittorrent"
-
-        echo 'FEATURE_FLAGS='"$FEATURE_FLAGS" >> $GITHUB_ENV
-    - name: Configure autotools (Linux, gnutls)
-      if: runner.os == 'Linux' && matrix.crypto == 'gnutls'
-      run: |
-        ./configure --with-gnutls --without-openssl $FEATURE_FLAGS
-    - name: Configure autotools (Linux, openssl)
-      if: runner.os == 'Linux' && matrix.crypto == 'openssl'
-      run: |
-        ./configure --without-gnutls --with-openssl $FEATURE_FLAGS
-    - name: Configure autotools (macOS)
-      if: runner.os == 'macOS'
-      run: |
-        ./configure \
-          --without-openssl --without-gnutls --with-appletls \
-          --disable-nls
-    - name: Build aria2
-      run: |
-        make -j"$(nproc 2> /dev/null || sysctl -n hw.ncpu)" check
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang autoconf automake autotools-dev autopoint gettext libtool pkg-config \
+            libssl-dev libgnutls28-dev libc-ares-dev libexpat1-dev zlib1g-dev \
+            libsqlite3-dev libssh2-1-dev libcppunit-dev
+      - name: macOS dependencies
+        if: runner.os == 'macOS'
+        run: |
+          brew install cppunit gettext libssh2 c-ares sqlite autoconf automake pkgconf libtool
+          echo "$(brew --prefix gettext)/bin" >> "$GITHUB_PATH"
+      - name: Configure and test
+        env:
+          CRYPTO: ${{ matrix.crypto }}
+          BITTORRENT: ${{ matrix.bittorrent }}
+        run: |
+          export CC=clang CXX=clang++
+          export CFLAGS="-O1 -g1 -fsanitize=address,undefined -fno-sanitize-recover=undefined"
+          export CXXFLAGS="$CFLAGS" LDFLAGS="-fsanitize=address,undefined"
+          case "$CRYPTO" in
+            openssl) set -- --without-gnutls --with-openssl ;;
+            gnutls) set -- --with-gnutls --without-openssl ;;
+            appletls) set -- --without-openssl --without-gnutls --with-appletls --disable-nls ;;
+            *) exit 1 ;;
+          esac
+          if [ "$BITTORRENT" = without-bt ]; then
+            set -- "$@" --disable-bittorrent
+          fi
+          autoreconf -i
+          ./configure "$@"
+          make -j4 check || {
+            result=$?
+            if test -f test/test-suite.log; then
+              grep -E -B 1 -A 6 'Test name:|^Run:|runtime error:|AddressSanitizer|UndefinedBehaviorSanitizer' \
+                test/test-suite.log | tail -n 100 || tail -n 20 test/test-suite.log
+            fi
+            exit "$result"
+          }
+          grep -E '^OK [(][0-9]+[)]' test/aria2c.log
+          python3 test/transfer-smoke.py
