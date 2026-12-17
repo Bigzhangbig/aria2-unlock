@@ -5,7 +5,7 @@ on:
     branches: [ master, feat-automation-scripts ]
   pull_request:
     branches: [ master ]
-    paths: [ .github/workflows/release.yml, test/release-arm64-https.py ]
+    paths: [ .github/workflows/release.yml, test/release-arm64-https.py, test/release-windows.py ]
   workflow_dispatch:
 
 permissions:
@@ -70,13 +70,33 @@ jobs:
         autoreconf -i
     - name: Build aria2c
       run: |
-        ./configure --host=x86_64-w64-mingw32 --without-libxml2 --without-gnutls --without-libnettle --without-libgmp --without-libssh2 --without-sqlite3 --without-libexpat --disable-nls
+        ARIA2_STATIC=yes ./configure --host=x86_64-w64-mingw32 --disable-shared --enable-static --with-wintls --without-libxml2 --without-gnutls --without-libnettle --without-libgmp --without-libssh2 --without-sqlite3 --without-libexpat --disable-nls
         make -j"$(nproc)"
+    - name: Stage the installed executable, not libtool's build-tree launcher
+      run: |
+        make -C src DESTDIR="$PWD/artifact-stage" bindir=/bin install-binPROGRAMS
+        x86_64-w64-mingw32-strip --strip-unneeded artifact-stage/bin/aria2c.exe
     - name: Upload Binary
       uses: actions/upload-artifact@v4
       with:
         name: aria2c-windows-x64-unlock
-        path: src/aria2c.exe
+        path: artifact-stage/bin/aria2c.exe
+        if-no-files-found: error
+
+  verify-windows:
+    name: Run the packaged executable on Windows x64
+    needs: build-windows
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/download-artifact@v4
+      with:
+        name: aria2c-windows-x64-unlock
+        path: windows-release
+    - run: python test/release-windows.py windows-release
 
   build-macos:
     name: Build macOS with LLVM 21
