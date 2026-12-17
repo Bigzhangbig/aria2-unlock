@@ -6,17 +6,18 @@ import hashlib
 import http.client
 import json
 import os
-from pathlib import Path
 import re
 import secrets
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
-
-PAYLOAD = bytes(range(256)) * 8192 + b"odd-tail"
+# Distinct bytes at every resume boundary; repeated 256-byte ramps hide shifted data.
+PAYLOAD = hashlib.shake_256(b"aria2-unlock HTTP fixture v2").digest(2 * 1024**2 + 8)
 DIGEST = hashlib.sha256(PAYLOAD).hexdigest()
 ENTRY = "/usr/local/bin/aria2-entrypoint"
 
@@ -48,6 +49,9 @@ class Fixture(BaseHTTPRequestHandler):
             self.send_header("Content-Range", f"bytes {start}-{end}/{len(PAYLOAD)}")
         self.send_header("Content-Length", str(end - start + 1))
         self.end_headers()
+        self.stream(start, end)
+
+    def stream(self, start, end):
         try:
             for offset in range(start, end + 1, 16384):
                 self.wfile.write(PAYLOAD[offset:min(offset + 16384, end + 1)])
@@ -57,7 +61,7 @@ class Fixture(BaseHTTPRequestHandler):
 
 
 def run(*args, wanted=0):
-    p = subprocess.run(args, timeout=25, text=True, stdout=subprocess.PIPE,
+    p = subprocess.run(args, check=False, timeout=25, text=True, stdout=subprocess.PIPE,
                        stderr=subprocess.STDOUT, env={**os.environ, "LC_ALL": "C"})
     if p.returncode != wanted:
         raise AssertionError(f"{args[0]} exited {p.returncode}, expected {wanted}: {p.stdout}")
@@ -105,10 +109,10 @@ def transfer(binary, directory):
             thread.join()
 
 
-def query(token):
-    connection = http.client.HTTPConnection("127.0.0.1", 6800, timeout=5)
-    request = {"jsonrpc": "2.0", "id": 1, "method": "aria2.getVersion",
-               "params": [f"token:{token}"] if token else []}
+def query(token, method="aria2.getVersion", params=(), *, port=6800):
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    request = {"jsonrpc": "2.0", "id": 1, "method": method,
+               "params": ([f"token:{token}"] if token else []) + list(params)}
     try:
         connection.request("POST", "/jsonrpc", json.dumps(request),
                            {"Content-Type": "application/json", "Origin": "https://invalid.test"})
@@ -117,6 +121,92 @@ def query(token):
         return json.loads(response.read())
     finally:
         connection.close()
+
+
+def serve_isolated():
+    """Serve the Python-free final image over a shared, loopback-only namespace."""
+    assert os.listdir("/sys/class/net") == ["lo"]
+    lock = threading.Lock()
+    ready = threading.Event()
+    active = 0
+
+    class Probe(Fixture):
+        def do_GET(self):
+            self.stage = self.path
+            if self.stage in ("/split", "/resume", "/rpc"):
+                self.path = "/fixture"
+            super().do_GET()
+
+        def stream(self, start, end):
+            nonlocal active
+            if self.stage == "/resume" and "Range" not in self.headers:
+                # aria2 may probe the file size with an ordinary GET first. Give
+                # it metadata, but never send a byte from the existing prefix.
+                self.connection.settimeout(3)
+                try:
+                    self.connection.recv(1)
+                except (TimeoutError, ConnectionResetError):
+                    pass
+                return
+            with lock:
+                active += 1
+                established = 0
+                if self.stage == "/split" and active > 16 and not ready.is_set():
+                    # Count established sockets, not cumulative requests or lingering threads.
+                    local = f"0100007F:{self.server.server_port:04X}"
+                    rows = Path("/proc/net/tcp").read_text().splitlines()[1:]
+                    established = sum(1 for row in rows if row.split()[1] == local
+                                      and row.split()[3] == "01")
+                    if established >= 24:
+                        ready.set()
+                print(self.stage, start, end, established, flush=True)
+            try:
+                # Keep responses open until concurrent streams can be observed.
+                if self.stage == "/split":
+                    ready.wait(4)
+                super().stream(start, end)
+            finally:
+                with lock:
+                    active -= 1
+
+    class Server(ThreadingHTTPServer):
+        request_queue_size = 64
+
+    with Server(("127.0.0.1", 18080), Probe) as server:
+        server.ranges = []
+        print("ready", flush=True)
+        server.serve_forever()
+
+
+def rpc_download():
+    """Only synthetic credentials and a synthetic file, never an external URL."""
+    assert os.listdir("/sys/class/net") == ["lo"]
+    token = sys.stdin.readline().strip()
+    assert re.fullmatch("[0-9a-f]{64}", token)
+    for _ in range(60):
+        try:
+            assert "version" in query(token)["result"]
+            break
+        except ConnectionRefusedError:
+            time.sleep(0.1)
+    else:
+        raise AssertionError("final RPC did not start")
+    uri = ["http://127.0.0.1:18080/rpc"]
+    for bad in (None, secrets.token_hex(32)):
+        reply = query(bad, "aria2.addUri", [uri, {"out": "denied.bin"}])
+        assert "error" in reply, "bad credentials accepted"
+    stat = query(token, "aria2.getGlobalStat")["result"]
+    assert all(stat[k] == "0" for k in ("numActive", "numWaiting", "numStoppedTotal"))
+    opts = {"out": "rpc.bin", "split": "1", "checksum": "sha-256=" + DIGEST}
+    gid = query(token, "aria2.addUri", [uri, opts])["result"]
+    for _ in range(150):
+        result = query(token, "aria2.tellStatus", [gid, ["status", "completedLength"]])["result"]
+        if result["status"] == "complete":
+            assert int(result["completedLength"]) == len(PAYLOAD)
+            return
+        assert result["status"] in ("waiting", "active"), result
+        time.sleep(0.1)
+    raise AssertionError("RPC download did not finish")
 
 
 def service():
@@ -175,24 +265,33 @@ def compose_service(image):
 
         command = ["docker", "compose", "-p", "aria2-smoke-" + secrets.token_hex(6),
                    "-f", "compose.yaml", "-f", "test.json", "--profile", "rpc"]
+        # Validate the documented default without connecting to an existing local service.
+        env["ARIA2_RPC_PORT"] = ""
+        original = json.loads(compose("config", "--format", "json"))["services"]["aria2"]
+        default, = original["ports"]
+        assert default["host_ip"] == "127.0.0.1" and int(default["published"]) == 6800
+        env["ARIA2_RPC_PORT"] = "0"  # let Docker reserve a free host port atomically
         config = json.loads(compose("config", "--format", "json"))["services"]["aria2"]
         port, = config["ports"]
-        assert port["host_ip"] == "127.0.0.1" and int(port["published"]) == 6800
+        assert port["host_ip"] == "127.0.0.1" and int(port["target"]) == 6800
+        assert int(port.get("published", "0")) == 0
         assert config["read_only"] and "ALL" in config["cap_drop"]
         assert config["user"] == f"{os.getuid()}:{os.getgid()}"
         try:
             compose("up", "-d", "--no-build", "--pull", "never")
-            assert compose("port", "aria2", "6800").strip() == "127.0.0.1:6800"
+            host, published = compose("port", "aria2", "6800").strip().rsplit(":", 1)
+            assert host == "127.0.0.1" and 1024 <= int(published) <= 65535
+            assert int(published) != 6800
             compose("exec", "-T", "aria2", "sh", "-ec", "test -w /downloads; test ! -w /usr")
             for _ in range(50):
                 try:
-                    assert "version" in query(token)["result"]
+                    assert "version" in query(token, port=int(published))["result"]
                     break
                 except (ConnectionError, http.client.RemoteDisconnected):
                     time.sleep(0.1)
             else:
                 raise AssertionError("Compose RPC did not start")
-            assert "error" in query(None)
+            assert "error" in query(None, port=int(published))
             print("PASS Compose: final image, localhost-only RPC, authentication, writable volume")
         finally:
             compose("down", "--timeout", "15")
@@ -201,9 +300,15 @@ def compose_service(image):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--container", action="store_true")
+    parser.add_argument("--serve-isolated", action="store_true")
+    parser.add_argument("--rpc-download", action="store_true")
     parser.add_argument("--binary", default="./src/aria2c")
     parser.add_argument("--compose-image")
     args = parser.parse_args()
+    if args.serve_isolated:
+        return serve_isolated()
+    if args.rpc_download:
+        return rpc_download()
     if args.compose_image:
         compose_service(args.compose_image)
         return

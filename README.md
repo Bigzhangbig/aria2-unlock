@@ -6,14 +6,14 @@
 此次增量为上游 CI 依赖更新，程序版本号仍为 1.37.0。镜像从当前检出的源码编译，
 构建时不下载其他 aria2 分支或预编译程序。
 
-## 获取源码
+## 确认当前版本
 
-三条命令将本分支放入新目录，不覆盖旧安装：
+在包含本说明的分支根目录运行。不同分支的容器入口可能不同，请不要将旧分支的配置
+与当前版本混用。
 
 ```sh
-git clone --single-branch --no-tags -b review/docker-upstream-20261214 https://github.com/Bigzhangbig/aria2-unlock.git aria2-unlock-docker
-cd aria2-unlock-docker
-docker compose version
+git rev-parse --short HEAD
+docker compose --profile rpc config --quiet
 ```
 
 ## Docker：下载一个文件
@@ -53,8 +53,9 @@ docker compose --profile rpc ps
 不进入镜像、命令行或环境变量。密钥缺失、格式错误、目录不可写时服务拒绝启动。
 每次重新创建容器前，请重新导出 UID 和 GID，或将两者写入本地 `.env`。
 迁移旧下载目录时，确认这个 UID 能写目录、能读密钥文件；不要靠放开所有人写权限解决。
-本地 6800 端口若已被旧服务占用，请修改 Compose 左侧宿主机端口（保留 `127.0.0.1`），
-并同步更新客户端地址。
+若 6800 已被占用，在启动前执行 `export ARIA2_RPC_PORT=16800`，客户端改用
+`http://127.0.0.1:16800/jsonrpc`，无需修改 Compose 文件。也可设为 `0`，
+启动后用 `docker compose --profile rpc port aria2 6800` 查询 Docker 分配的本地端口。
 该示例仅持久化下载目录，不保存 RPC 队列或访问凭据。
 
 ## 与标准版及旧分支的区别
@@ -77,9 +78,10 @@ python3 test/transfer-smoke.py
 bash test/cleanup-safety.sh
 ```
 
-镜像构建需要联网安装 Debian 软件包。运行测试使用 `--network none`，只访问
-容器内回环 HTTP 服务，验证非零偏移的 206 分段、断点续传、SHA-256、非 root 身份和 RPC
-鉴权。CI 在原生 Linux amd64 与 arm64 上分别构建，并使用 `--compose-localhost` 在
-临时环境额外验证最终镜像的本机 6800 端口、鉴权和挂载权限。测试阶段的 Python 不进入
-最终镜像。其他平台的构建方法见
+以普通用户运行测试，宿主机需有 Python 3 和 Docker。构建阶段联网安装 Debian 软件包，
+下载测试仅在隔离容器的回环接口上运行。测试用非周期文件检查最终镜像实际同时建立
+超过 16 条连接、断点续传、SHA-256、宿主机挂载目录读写，以及 RPC 鉴权和任务创建。
+CI 在 Linux amd64 和 arm64 上分别运行；`sh test/docker-smoke.sh --compose-localhost`
+还会验证默认端口配置，并使用随机分配的本地端口实测 Compose，不占用已有的 6800 服务。
+测试阶段的 Python 不进入最终镜像。其他平台的构建方法见
 [上游说明](README.rst) 和 [多平台工作流](.github/workflows/release.yml)。

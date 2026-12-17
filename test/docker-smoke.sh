@@ -22,6 +22,7 @@ docker run --rm --network none --read-only --cap-drop ALL \
     --tmpfs /run/secrets:rw,nosuid,nodev,noexec,mode=0700,uid=10001,gid=10001 \
     --tmpfs /downloads:rw,nosuid,nodev,noexec,mode=0700,uid=10001,gid=10001 \
     "$runner"
+python3 test/final-image-smoke.py "$tag" "$runner"
 echo "PASS Docker: non-root runtime, isolated HTTP, opt-in RPC"
 if [ "${1:-}" = "--compose-localhost" ]; then
     python3 test/transfer-smoke.py --compose-image "$tag"

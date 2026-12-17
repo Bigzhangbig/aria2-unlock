@@ -5,7 +5,10 @@ services:
     command: ["rpc"]
     user: "${ARIA2_UID:-10001}:${ARIA2_GID:-10001}"
     ports:
-      - "127.0.0.1:6800:6800"
+      - target: 6800
+        published: "${ARIA2_RPC_PORT:-6800}"
+        host_ip: "127.0.0.1"
+        protocol: tcp
     volumes:
       - ./downloads:/downloads
     secrets:
